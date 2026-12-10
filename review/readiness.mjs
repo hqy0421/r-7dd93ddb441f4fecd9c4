@@ -1,3 +1,5 @@
+import { CONNECTION_EDGE_REASON, classifyCoverage } from './connections.mjs';
+
 export function readiness(workspace) {
   const { catalog, trace, occurrences, manifest } = workspace;
   const regions = new Map(occurrences.overview().map(region => [region.id, region]));
@@ -5,6 +7,7 @@ export function readiness(workspace) {
   const reservedUnits = new Map();
   let copied = 0;
   let literal = 0;
+  let connectionUnits = 0;
   for (const piece of manifest.pieces) {
     const size = piece.until - piece.from;
     const coverage = trace.inspect(piece.start, piece.end);
@@ -14,6 +17,18 @@ export function readiness(workspace) {
       if (anchored.length) {
         issues.push({
           code: 'literal-attributed',
+          piece: piece.id,
+          units: anchored.reduce((total, part) => total + part.length, 0),
+        });
+      }
+      continue;
+    }
+    if (piece.kind === 'connection') {
+      connectionUnits += size;
+      const anchored = coverage.parts.filter(part => part.originalStart);
+      if (anchored.length) {
+        issues.push({
+          code: 'connection-attributed',
           piece: piece.id,
           units: anchored.reduce((total, part) => total + part.length, 0),
         });
@@ -68,6 +83,7 @@ export function readiness(workspace) {
   }
   const windows = manifest.windows.map(window => {
     const coverage = trace.inspect(window.start, window.end);
+    const classification = classifyCoverage(workspace, coverage);
     const owners = new Set(Object.keys(coverage.regions).map(id => regions.get(id).owner));
     const labels = new Set(seats.map(seat => seat.region));
     return {
@@ -75,8 +91,19 @@ export function readiness(workspace) {
       title: window.title,
       units: coverage.units,
       attributed: coverage.verified,
+      connectionUnits: classification.carried.reduce((sum, item) => sum + item.units, 0),
+      connections: classification.carried.map(item => ({
+        id: item.id,
+        units: item.units,
+        first: item.first,
+        last: item.last,
+      })),
+      pendingConnections: classification.issues
+        .filter(item => item.reason === CONNECTION_EDGE_REASON)
+        .map(item => ({ id: item.connection, units: item.units, edge: item.edge })),
       owners: [...owners],
       problems: coverage.problems,
+      blockingIssues: classification.issues.filter(item => item.reason !== CONNECTION_EDGE_REASON),
       waitingForSites: Object.keys(coverage.regions).filter(id => !labels.has(id)),
     };
   });
@@ -85,6 +112,7 @@ export function readiness(workspace) {
     file: manifest.file,
     copied,
     literal,
+    connectionUnits,
     claimed: [...reservedUnits.values()].reduce((sum, count) => sum + count, 0),
     seats,
     windows,

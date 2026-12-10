@@ -1,4 +1,5 @@
 import { readPoint } from '../origin/text.mjs';
+import { classifyCoverage } from './connections.mjs';
 
 export function readSelection(workspace, raw) {
   if (!raw || raw.build !== workspace.id) {
@@ -32,32 +33,6 @@ function witnessesByRegion(run) {
   return byRegion;
 }
 
-function gapIssues(parts) {
-  const issues = [];
-  for (const part of parts) {
-    if (!part.reason) {
-      continue;
-    }
-    const last = issues.at(-1);
-    if (last && last.reason === part.reason && last.until === part.from) {
-      last.end = part.end;
-      last.until = part.until;
-      last.units += part.length;
-      continue;
-    }
-    issues.push({
-      type: 'coverage',
-      reason: part.reason,
-      start: part.start,
-      end: part.end,
-      from: part.from,
-      until: part.until,
-      units: part.length,
-    });
-  }
-  return issues;
-}
-
 export function assess(workspace, selection, run) {
   const bounds = readSelection(workspace, selection);
   if (run && run.build !== bounds.build) {
@@ -65,7 +40,8 @@ export function assess(workspace, selection, run) {
   }
   const coverage = workspace.trace.inspect(bounds.start, bounds.end);
   const witnesses = witnessesByRegion(run);
-  const issues = gapIssues(coverage.parts);
+  const classification = classifyCoverage(workspace, coverage);
+  const issues = [...classification.issues];
   const assignments = [];
   for (const [region, units] of Object.entries(coverage.regions)) {
     const definition = workspace.regions.require(region);
@@ -92,6 +68,8 @@ export function assess(workspace, selection, run) {
     run: run?.id ?? null,
     selection: bounds,
     verified: coverage.verified,
+    units: coverage.units,
+    connections: classification.carried,
     assignments,
     issues,
   };

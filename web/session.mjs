@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ObservationLog } from '../diagnostics/observations.mjs';
 import { HandoffDesk } from '../review/handoff.mjs';
 import { readSelection } from '../review/decision.mjs';
+import { describeConnection } from '../review/connections.mjs';
 import { readPoint } from '../origin/text.mjs';
 
 export class WorkSession {
@@ -22,11 +23,17 @@ export class WorkSession {
       mapResource: this.observations.resource + '.map',
       map: document.describe(),
       windows: manifest.windows,
+      connections: manifest.connections,
       pieces: manifest.pieces,
       sites: manifest.sites,
       regions: occurrences.overview(),
       text: this.workspace.bundle,
     };
+  }
+
+  connection(input) {
+    const id = typeof input?.id === 'string' ? input.id : '';
+    return describeConnection(this.workspace, id);
   }
 
   inspect(input) {

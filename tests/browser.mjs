@@ -200,6 +200,12 @@ async function probe(devtools, workspace, server, downloads) {
     + 'label: detail.querySelector("summary").textContent,'
     + 'topFrame: Array.from(detail.querySelector("tbody tr").cells, cell => cell.textContent) }))');
   assert.equal(capturedSites.length, 3);
+  const transectInspection = await inspect(devtools, '#inspection');
+  assert.match(transectInspection, /随窗交接的排版连接/);
+  assert.match(transectInspection, /east-west-indent/);
+  assert.match(transectInspection, /东西段缩进连接/);
+  assert.match(transectInspection, /6:3 → 7:3/);
+  assert.match(transectInspection, /其中 3 个单元为配方登记的排版连接/);
   const resources = await timings(devtools, workspace);
 
   await click(devtools, '#issue');
@@ -223,6 +229,13 @@ async function probe(devtools, workspace, server, downloads) {
   assert.equal(offlineVerification.valid, true);
   assert.equal(offlineVerification.receipt, receipt.id);
 
+  const packetConnection = await inspect(devtools, '#packet');
+  assert.match(packetConnection, /排版连接复核（连接在生成稿中的范围，无真实原稿，不计责任长度）/);
+  assert.match(packetConnection, /east-west-indent/);
+  assert.match(packetConnection, /东西段缩进连接/);
+  assert.match(packetConnection, /6:3 → 7:3/);
+  assert.match(packetConnection, /两侧可核源段/);
+
   await devtools.evaluate('const windows = document.querySelector("#windows"); '
     + 'windows.value = "cross-margin"; windows.dispatchEvent(new Event("change"));');
   await status(devtools, '交接待核对');
@@ -237,17 +250,35 @@ async function probe(devtools, workspace, server, downloads) {
   const ticketCount = await devtools.evaluate('document.querySelectorAll("#history tbody tr").length');
   assert.equal(ticketCount, 1);
 
+  // From the claimed ticket, separately review the connection's own generated
+  // range: its table button re-selects exactly [6:3, 7:3) and the inspection
+  // parks the connection-only window as pending edge review.
+  await devtools.evaluate('document.querySelector("#packet section table tbody button").click()');
+  const connectionHeading = await until(async () => {
+    const heading = await inspect(devtools, '#inspection h3');
+    return heading === '6:3 → 7:3' ? heading : null;
+  }, 'connection range heading');
+  const connectionInspection = await inspect(devtools, '#inspection');
+  assert.match(connectionInspection, /排版连接触及选区边缘，只能待核/);
+  assert.match(connectionInspection, /连接单独入选，两侧源段均不在窗内/);
+  const connectionStatus = await inspect(devtools, '#status');
+  assert.match(connectionStatus, /交接待核对/);
+  const connectionReview = { heading: connectionHeading, status: connectionStatus };
+
   return {
     scenarios: { beforeCapture, captureStatus, crossMargin, ticketCount, crossMarginUnmappedUnits },
     capturedSites,
     resources,
     offlineVerification,
+    connectionReview,
     receipt: {
       id: receipt.id,
       window: 'transect',
       owners: receipt.assignments.map(item => item.owner),
       excerpts: receipt.excerpts.map(({ source, generatedStart, generatedEnd, start, end }) =>
         ({ source, generatedStart, generatedEnd, start, end })),
+      connections: receipt.connections.map(({ id, units, generatedStart, generatedEnd }) =>
+        ({ id, units, generatedStart, generatedEnd })),
       witnesses: receipt.witnesses,
     },
   };

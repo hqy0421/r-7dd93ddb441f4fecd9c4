@@ -80,6 +80,16 @@
       }
     },
     {
+      "id": "east-west-indent",
+      "kind": "connection",
+      "title": "东西段缩进连接",
+      "text": "\n  ",
+      "between": [
+        "east-copy",
+        "west-copy"
+      ]
+    },
+    {
       "id": "west-copy",
       "kind": "copy",
       "source": "survey/west.js",

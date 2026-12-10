@@ -38,11 +38,12 @@ export const commands = {
     },
   },
   trace: {
-    summary: 'Inspect coverage for a generated window or an explicit range.',
+    summary: 'Inspect coverage for a generated window, a registered connection or an explicit range.',
     options: {
       out: { kind: 'path', fallback: path.join(sourceRoot, 'dist'), help: 'publication root' },
       build: { kind: 'string', help: 'publication id, defaults to current' },
       window: { kind: 'string', help: 'published window id' },
+      connection: { kind: 'string', help: 'registered typographic connection id' },
       from: { kind: 'point', help: 'one-based starting LINE:COLUMN' },
       to: { kind: 'point', help: 'one-based exclusive ending LINE:COLUMN' },
       json: { kind: 'flag', help: 'emit JSON' },
@@ -148,10 +149,16 @@ export function parseArguments(args) {
     }
   }
   if (name === 'trace') {
-    const named = Boolean(options.window);
-    const ranged = Boolean(options.from && options.to);
-    if (named === ranged || (named && (options.from || options.to))) {
-      throw new Error('use --window or both --from and --to');
+    if ((options.from && !options.to) || (!options.from && options.to)) {
+      throw new Error('use both --from and --to');
+    }
+    const modes = [
+      Boolean(options.window),
+      Boolean(options.connection),
+      Boolean(options.from && options.to),
+    ];
+    if (modes.filter(Boolean).length !== 1) {
+      throw new Error('use exactly one of --window, --connection or both --from and --to');
     }
   }
   return { command: name, options };

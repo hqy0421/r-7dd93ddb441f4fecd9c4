@@ -31,9 +31,13 @@ export function createWorkspace(definition, sources) {
   const writer = new BundleWriter(recipe.file, catalog);
   for (const step of recipe.steps) {
     writer.append(step);
+    for (const connection of recipe.registryConnectionsAfter(step.id)) {
+      writer.appendConnection(connection);
+    }
   }
   const product = writer.finish();
   const windows = recipe.placeWindows(product.pieces);
+  const connections = recipe.placeConnections(product.pieces);
   const manifest = {
     format: 1,
     title: recipe.label,
@@ -43,6 +47,7 @@ export function createWorkspace(definition, sources) {
     catalog: catalog.describe(),
     regions: regions.describe(),
     windows,
+    connections,
     pieces: product.pieces,
     sites: recipe.sites,
   };

@@ -47,6 +47,13 @@ function verifyPieces(manifest, document, catalog) {
       if (piece.source !== null || piece.originalStart !== null || piece.originalEnd !== null) {
         throw new Error('literal cannot declare a source interval');
       }
+    } else if (piece.kind === 'connection') {
+      if (piece.source !== null || piece.originalStart !== null || piece.originalEnd !== null) {
+        throw new Error('connection cannot declare a source interval: ' + piece.id);
+      }
+      if (typeof piece.first !== 'string' || typeof piece.last !== 'string') {
+        throw new Error('connection is missing its endpoint pieces: ' + piece.id);
+      }
     } else if (piece.kind === 'copy') {
       const source = catalog.require(piece.source);
       const original = source.grid.slice(piece.originalStart, piece.originalEnd);
@@ -90,6 +97,55 @@ function verifyWindows(windows, document, pieces) {
   }
 }
 
+function verifyConnections(manifest, document, pieces) {
+  const declared = list(manifest.connections ?? [], 'connections');
+  const ids = [];
+  const connectionPieces = new Set();
+  for (const connection of declared) {
+    const id = key(connection.id, 'published connection');
+    ids.push(id);
+    if (typeof connection.title !== 'string' || !connection.title.trim()) {
+      throw new Error('connection has no display title: ' + id);
+    }
+    if (typeof connection.text !== 'string' || !/^[ \t\n]+$/.test(connection.text)) {
+      throw new Error('connection must be whitespace-only typographic glue: ' + id);
+    }
+    const piece = pieces.get(id);
+    if (!piece || piece.kind !== 'connection') {
+      throw new Error('connection is not placed as a connection piece: ' + id);
+    }
+    connectionPieces.add(id);
+    const range = document.generated.interval(connection.start, connection.end);
+    if (range.from !== piece.from || range.until !== piece.until
+        || range.from !== connection.from || range.until !== connection.until) {
+      throw new Error('connection is not at its recorded position: ' + id);
+    }
+    if (document.generated.text.slice(range.from, range.until) !== connection.text) {
+      throw new Error('connection text differs from the bundle: ' + id);
+    }
+    const first = pieces.get(connection.first);
+    const last = pieces.get(connection.last);
+    if (!first || first.kind !== 'copy' || !last || last.kind !== 'copy') {
+      throw new Error('connection ' + id + ' must join two copied pieces');
+    }
+    const ordered = list(manifest.pieces, 'placed pieces');
+    const indexOf = new Map(ordered.map((item, index) => [item.id, index]));
+    const at = indexOf.get(id);
+    if (indexOf.get(connection.first) !== at - 1 || indexOf.get(connection.last) !== at + 1) {
+      throw new Error('connection ' + id + ' is not exactly between its source pieces');
+    }
+    if (first.until !== piece.from || piece.until !== last.from) {
+      throw new Error('connection ' + id + ' does not bridge its endpoint ranges');
+    }
+  }
+  distinct(ids, 'published connection');
+  for (const piece of list(manifest.pieces, 'placed pieces')) {
+    if (piece.kind === 'connection' && !connectionPieces.has(piece.id)) {
+      throw new Error('connection piece missing from connection registry: ' + piece.id);
+    }
+  }
+}
+
 function verifySites(sites, regions) {
   const labels = [];
   for (const site of list(sites, 'sites')) {
@@ -112,5 +168,6 @@ export function verifyPublication(manifest, document, catalog, regions) {
   verifyCatalog(manifest.catalog, catalog);
   const pieces = verifyPieces(manifest, document, catalog);
   verifyWindows(manifest.windows, document, pieces);
+  verifyConnections(manifest, document, pieces);
   verifySites(manifest.sites, regions);
 }

@@ -32,7 +32,11 @@ function collate(parts) {
 function makePacket(workspace, decision, run) {
   const { start, end } = decision.selection;
   const parts = workspace.trace.window(start, end);
-  const spans = collate(parts);
+  // Registered connections are unattributed typographic glue: they ride with
+  // the ticket as connection ranges, never as source excerpts. Only positions
+  // with a real copied origin feed collate and the responsibility lengths.
+  const copiedParts = parts.filter(part => !part.reason && part.originalStart);
+  const spans = collate(copiedParts);
   const excerpts = spans.map(span => {
     const source = workspace.catalog.excerpt(span.source, span.start, span.end);
     const emitted = workspace.trace.grid.slice(span.generatedStart, span.generatedEnd);
@@ -46,6 +50,18 @@ function makePacket(workspace, decision, run) {
       generatedEnd: span.generatedEnd,
     };
   });
+  const connections = decision.connections.map(connection => ({
+    id: connection.id,
+    title: connection.title,
+    text: connection.text,
+    first: connection.first,
+    last: connection.last,
+    generatedStart: connection.start,
+    generatedEnd: connection.end,
+    units: connection.units,
+    left: connection.left,
+    right: connection.right,
+  }));
   const ids = new Set(decision.assignments.flatMap(item => item.evidence));
   const witnesses = run.events.filter(event => ids.has(event.id)).map(event => ({
     id: event.id,
@@ -60,6 +76,7 @@ function makePacket(workspace, decision, run) {
     run: run.id,
     selection: decision.selection,
     assignments: decision.assignments,
+    connections,
     excerpts,
     witnesses,
   };

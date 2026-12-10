@@ -8,6 +8,18 @@ function reasons(problem) {
   return Object.entries(problem).map(([reason, units]) => reason + '=' + units).join(', ');
 }
 
+const edgeLabels = {
+  inside: '内部截断',
+  start: '起点切连接',
+  end: '终点切连接',
+  both: '仅连接入选',
+  flanks: '两侧源段不完整',
+};
+
+function edgeText(edge) {
+  return edgeLabels[edge] ?? edge;
+}
+
 function row(label, value) {
   return '  ' + label.padEnd(19) + value;
 }
@@ -19,6 +31,7 @@ export function readinessText(value) {
     row('File', value.file),
     row('Copied units', value.copied),
     row('Literal units', value.literal),
+    row('Connection units', value.connectionUnits ?? 0),
     row('Attributed units', value.claimed),
     '',
     'Diagnostic sites',
@@ -32,11 +45,27 @@ export function readinessText(value) {
   lines.push('', 'Window readiness');
   for (const item of value.windows) {
     lines.push('  ' + item.id + ' ' + item.attributed + '/' + item.units + ' attributed');
+    if (item.connections?.length) {
+      lines.push(row('Connections', item.connections
+        .map(connection => connection.id + '=' + connection.units)
+        .join(', ')));
+    }
+    if (item.pendingConnections?.length) {
+      lines.push(row('Pending conn.', item.pendingConnections
+        .map(connection => connection.id + '(' + edgeText(connection.edge) + ')')
+        .join(', ')));
+    }
     if (item.owners.length) {
       lines.push(row('Owners', item.owners.join(', ')));
     }
-    if (Object.keys(item.problems).length) {
-      lines.push(row('Coverage gaps', reasons(item.problems)));
+    const blocking = {};
+    for (const issue of item.blockingIssues ?? []) {
+      blocking[issue.reason] = (blocking[issue.reason] || 0) + issue.units;
+    }
+    if (Object.keys(blocking).length) {
+      lines.push(row('Coverage gaps', reasons(blocking)));
+    } else if (Object.keys(item.problems).length && item.connections?.length) {
+      lines.push(row('Registered glue', reasons(item.problems)));
     }
     if (item.waitingForSites.length) {
       lines.push(row('Undeclared sites', item.waitingForSites.join(', ')));

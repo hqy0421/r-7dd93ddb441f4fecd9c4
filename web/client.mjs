@@ -73,9 +73,15 @@ class Notebook {
     };
   }
 
+  async locateRange(start, end) {
+    this.editor.set(start, end);
+    await this.inspect();
+  }
+
   async inspect() {
     const result = await this.request('inspect', this.input());
-    paintInspection(element('inspection'), result);
+    const locate = (start, end) => this.perform(() => this.locateRange(start, end));
+    paintInspection(element('inspection'), result, locate);
     paintContext(element('context'), result.context);
     this.message(result.decision.allowed ? '本选区可以签发。' : '交接待核对，见选区处理项。');
     return result;
@@ -139,7 +145,8 @@ class Notebook {
 
   async pickup(id) {
     const packet = await this.request('pickup', { id });
-    paintPacket(element('packet'), packet);
+    const locate = (start, end) => this.perform(() => this.locateRange(start, end));
+    paintPacket(element('packet'), packet, locate);
     this.message('已领取当前票号的源码摘录和现场证据。');
   }
 

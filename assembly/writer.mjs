@@ -86,11 +86,37 @@ export class BundleWriter {
     this.appendText(text);
   }
 
+  appendConnection(connection) {
+    const start = this.position();
+    const from = this.offset;
+    // Typographic glue shares the unmapped-anchor treatment of literals: the
+    // v3 map has no source for it, while the manifest keeps its registry id
+    // and the two source pieces it joins.
+    this.mark({ source: null });
+    this.appendText(connection.text);
+    this.pieces.push({
+      id: connection.id,
+      kind: 'connection',
+      source: null,
+      originalStart: null,
+      originalEnd: null,
+      first: connection.first,
+      last: connection.last,
+      start,
+      end: this.position(),
+      from,
+      until: this.offset,
+    });
+  }
+
   append(step) {
     const start = this.position();
     const from = this.offset;
     if (step.kind === 'copy') {
       this.appendCopy(step);
+    } else if (step.kind === 'connection') {
+      this.appendConnection(step);
+      return;
     } else {
       this.appendLiteral(step.text);
     }

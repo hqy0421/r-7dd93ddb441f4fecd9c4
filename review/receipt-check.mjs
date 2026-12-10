@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { digest, list } from '../origin/catalog.mjs';
 import { point } from '../origin/text.mjs';
 import { readSelection } from './decision.mjs';
+import { classifyCoverage } from './connections.mjs';
 
 function addIssue(issues, code, detail) {
   issues.push({ code, detail });
@@ -10,16 +11,12 @@ function addIssue(issues, code, detail) {
 function checkExcerpts(workspace, packet, bounds, issues) {
   const declared = list(packet.excerpts, 'receipt excerpts');
   const grid = workspace.trace.grid;
-  let cursor = grid.offset(bounds.start);
-  const limit = grid.offset(bounds.end);
   const totals = new Map();
+  const segments = [];
   for (const excerpt of declared) {
     const generated = grid.interval(excerpt.generatedStart, excerpt.generatedEnd);
+    segments.push({ kind: 'excerpt', from: generated.from, until: generated.until, excerpt, generated });
     const original = workspace.catalog.excerpt(excerpt.source, excerpt.start, excerpt.end);
-    if (generated.from !== cursor || generated.until > limit) {
-      addIssue(issues, 'receipt-gap', excerpt.generatedStart);
-    }
-    cursor = generated.until;
     if (original.text !== excerpt.text || original.digest !== excerpt.digest) {
       addIssue(issues, 'receipt-source-stale', excerpt.source);
     }
@@ -38,10 +35,66 @@ function checkExcerpts(workspace, packet, bounds, issues) {
     }
     totals.set(excerpt.region, (totals.get(excerpt.region) || 0) + generated.length);
   }
-  if (cursor !== limit || !declared.length) {
-    addIssue(issues, 'receipt-incomplete', grid.position(cursor));
+  return { totals, segments };
+}
+
+function checkConnections(workspace, packet, bounds, issues, excerptSegments) {
+  const declared = list(packet.connections ?? [], 'receipt connections');
+  const registry = new Map((workspace.manifest.connections ?? []).map(item => [item.id, item]));
+  const segments = [...excerptSegments];
+  const declaredIds = new Set();
+  for (const item of declared) {
+    if (typeof item?.id !== 'string' || declaredIds.has(item.id)) {
+      addIssue(issues, 'receipt-connection-repeated', item?.id ?? null);
+      continue;
+    }
+    declaredIds.add(item.id);
+    const connection = registry.get(item.id);
+    if (!connection) {
+      addIssue(issues, 'receipt-connection-unknown', item.id);
+      continue;
+    }
+    const range = workspace.trace.grid.interval(item.generatedStart, item.generatedEnd);
+    segments.push({ kind: 'connection', from: range.from, until: range.until, item, connection });
+    if (range.from !== connection.from || range.until !== connection.until
+        || !isDeepStrictEqual(item.generatedStart, connection.start)
+        || !isDeepStrictEqual(item.generatedEnd, connection.end)) {
+      addIssue(issues, 'receipt-connection-range', item.id);
+    }
+    if (item.text !== connection.text
+        || workspace.trace.grid.text.slice(range.from, range.until) !== connection.text) {
+      addIssue(issues, 'receipt-connection-text', item.id);
+    }
+    const trace = workspace.trace.window(item.generatedStart, item.generatedEnd);
+    if (trace.some(part => !part.reason)) {
+      addIssue(issues, 'receipt-connection-origin', item.id);
+    }
   }
-  return totals;
+  // Excerpts carry every real-origin span; connections carry the registered
+  // typographic gaps. Together they must tile the whole selected window.
+  segments.sort((left, right) => left.from - right.from);
+  const limit = workspace.trace.grid.offset(bounds.end);
+  let cursor = workspace.trace.grid.offset(bounds.start);
+  for (const segment of segments) {
+    if (segment.from !== cursor || segment.until <= segment.from || segment.until > limit) {
+      addIssue(issues, 'receipt-gap', workspace.trace.grid.position(cursor));
+      break;
+    }
+    cursor = segment.until;
+  }
+  if (cursor !== limit || (declared.length === 0 && packet.excerpts.length === 0)) {
+    addIssue(issues, 'receipt-incomplete', workspace.trace.grid.position(cursor));
+  }
+  // The ticket's connection set must be exactly what the publication and the
+  // selected range classify as carryable, so a connection cannot be smuggled.
+  const coverage = workspace.trace.inspect(bounds.start, bounds.end);
+  const classification = classifyCoverage(workspace, coverage);
+  const carryableIds = classification.carried.map(item => item.id).sort();
+  const packetIds = [...declaredIds].sort();
+  if (!isDeepStrictEqual(packetIds, carryableIds)) {
+    addIssue(issues, 'receipt-connection-classification', { packet: packetIds, carryable: carryableIds });
+  }
+  return segments;
 }
 
 function verifyWitnesses(workspace, packet, issues) {
@@ -113,7 +166,8 @@ export function checkReceipt(workspace, packet) {
     if (bounds.units !== packet.selection.units) {
       addIssue(issues, 'receipt-length', packet.selection.units);
     }
-    const totals = checkExcerpts(workspace, packet, bounds, issues);
+    const { totals, segments } = checkExcerpts(workspace, packet, bounds, issues);
+    checkConnections(workspace, packet, bounds, issues, segments);
     const witnesses = verifyWitnesses(workspace, packet, issues);
     checkAssignments(workspace, packet, totals, witnesses, issues);
   } catch (error) {

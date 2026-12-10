@@ -69,27 +69,45 @@ test('ordinary stale source content does not create a verified region', () => {
   assert.deepEqual(trace.inspect(...rowRange(0, 4)).problems, { 'source-content': 4 });
 });
 
-test('one line contains two copied sources in the sample and a later literal stays unmapped', async () => {
+test('two copied sources are joined by a registered indentation connection and a later literal stays unmapped', async () => {
   const workspace = await fixture();
   const east = workspace.manifest.pieces.find(piece => piece.id === 'east-copy');
+  const connection = workspace.manifest.pieces.find(piece => piece.id === 'east-west-indent');
   const west = workspace.manifest.pieces.find(piece => piece.id === 'west-copy');
-  assert.deepEqual(east.end, west.start);
+  assert.equal(connection.kind, 'connection');
+  assert.deepEqual(connection.start, east.end);
+  assert.deepEqual(connection.end, west.start);
+  assert.equal(connection.first, 'east-copy');
+  assert.equal(connection.last, 'west-copy');
+  const registered = workspace.manifest.connections.find(item => item.id === 'east-west-indent');
+  assert.match(registered.text, /^[ \t\n]+$/);
+  assert.deepEqual(registered.start, connection.start);
+  assert.deepEqual(registered.end, connection.end);
   assert.notEqual(west.start.column, 0);
   assert.equal(workspace.trace.locate(west.start).region, 'west');
+  assert.equal(workspace.trace.locate(connection.start).reason, 'unmapped');
   const window = selection(workspace, 'cross-margin');
   assert.equal(workspace.trace.inspect(window.start, window.end).problems.unmapped, 26);
 });
 
-test('Node native v3 decoder agrees on both sides of the shared generated row', async () => {
+test('Node native v3 decoder agrees on both sides of the indentation connection and leaves the glue unmapped', async () => {
   const workspace = await fixture();
+  const east = workspace.manifest.pieces.find(piece => piece.id === 'east-copy');
+  const connection = workspace.manifest.pieces.find(piece => piece.id === 'east-west-indent');
   const west = workspace.manifest.pieces.find(piece => piece.id === 'west-copy');
   const standard = new SourceMap(workspace.rawMap);
-  const left = standard.findEntry(west.start.line, west.start.column - 1);
-  const right = standard.findEntry(west.start.line, west.start.column);
-  assert.equal(left.originalSource, 'survey/east.js');
-  assert.equal(right.originalSource, 'survey/west.js');
-  assert.equal(right.originalLine, 0);
-  assert.equal(right.originalColumn, 0);
+  const eastEdge = standard.findEntry(east.end.line, east.end.column - 1);
+  assert.equal(eastEdge.originalSource, 'survey/east.js');
+  assert.equal(eastEdge.originalLine, 4);
+  assert.equal(eastEdge.originalColumn, 1);
+  const glue = standard.findEntry(connection.start.line, connection.start.column);
+  assert.equal(glue.originalSource, undefined);
+  assert.equal(glue.generatedLine, connection.start.line);
+  assert.equal(glue.generatedColumn, connection.start.column);
+  const westEdge = standard.findEntry(west.start.line, west.start.column);
+  assert.equal(westEdge.originalSource, 'survey/west.js');
+  assert.equal(westEdge.originalLine, 0);
+  assert.equal(westEdge.originalColumn, 0);
 });
 
 test('source lookup returns two independently selectable east occurrences', async () => {

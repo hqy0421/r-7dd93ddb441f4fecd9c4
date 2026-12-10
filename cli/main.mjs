@@ -50,15 +50,22 @@ async function serve(workspace, port) {
 function trace(workspace, options) {
   let start = options.from;
   let end = options.to;
+  let connection = null;
   if (options.window) {
     const window = workspace.manifest.windows.find(item => item.id === options.window);
     if (!window) {
       throw new Error('unknown publication window: ' + options.window);
     }
     ({ start, end } = window);
+  } else if (options.connection) {
+    connection = workspace.manifest.connections.find(item => item.id === options.connection);
+    if (!connection) {
+      throw new Error('unknown registered connection: ' + options.connection);
+    }
+    ({ start, end } = connection);
   }
   const result = workspace.trace.inspect(start, end);
-  show(result, coverageText, options.json);
+  show(connection ? { connection, ...result } : result, coverageText, options.json);
 }
 
 function occurrences(workspace, options) {

@@ -57,6 +57,8 @@ export function dispatch(session, operation, input) {
       return session.context(input);
     case 'region':
       return session.region(input.id);
+    case 'connection':
+      return session.connection(input);
     case 'collect':
       return session.observations.collect(input);
     case 'run':

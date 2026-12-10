@@ -58,10 +58,18 @@ const reasons = {
   'site-region': '现场与登记区不符',
   'unknown-site': '未登记现场',
   'missing-witness': '缺少责任区现场',
+  'connection-edge': '排版连接触及选区边缘，只能待核',
 };
 
 function reason(code) {
   return reasons[code] ?? code;
+}
+
+function visibleText(text) {
+  return String(text ?? '')
+    .replace(/\n/g, '↵\n')
+    .replace(/\t/g, '⇥')
+    .replace(/ /g, '·');
 }
 
 function button(label, action) {
@@ -86,16 +94,67 @@ export function paintBuild(target, entry) {
   const description = node('p', map.lines + ' 行 · ' + map.mapped + ' 个源锚点 · ' + map.unmapped + ' 个拼装锚点');
   const marks = table(['片段', '输入', '生成区间'], entry.pieces.map(piece => [
     piece.id,
-    piece.source || '拼装器',
+    piece.kind === 'connection'
+      ? '排版连接 ' + piece.first + ' ↔ ' + piece.last
+      : piece.source || '拼装器',
     extent(piece.start, piece.end),
   ]));
   target.replaceChildren(heading, description, marks);
 }
 
-export function paintInspection(target, result) {
+function connectionTable(connections, locate) {
+  if (!connections?.length) {
+    return null;
+  }
+  const rows = connections.map(connection => {
+    const rangeCell = locate
+      ? button(extent(connection.generatedStart ?? connection.start, connection.generatedEnd ?? connection.end),
+        () => locate(connection.generatedStart ?? connection.start, connection.generatedEnd ?? connection.end))
+      : extent(connection.generatedStart ?? connection.start, connection.generatedEnd ?? connection.end);
+    return [
+      connection.id,
+      connection.title || connection.id,
+      rangeCell,
+      String(connection.units ?? (connection.until - connection.from)),
+      connection.left && connection.right
+        ? connection.left.region + ' / ' + connection.right.region
+        : (connection.first ?? '—') + ' ↔ ' + (connection.last ?? '—'),
+      node('code', visibleText(connection.text ?? '')),
+    ];
+  });
+  return table(['排版连接', '名称', '生成稿范围（可单独复核）', '单元', '两侧可核源段', '连接文本'], rows);
+}
+
+const edgeLabels = {
+  inside: '连接内部被选区截断',
+  start: '选区起点切在连接上',
+  end: '选区终点切在连接上',
+  both: '连接单独入选，两侧源段均不在窗内',
+  flanks: '连接两侧可核源段不完整',
+};
+
+function edgeLabel(code) {
+  return edgeLabels[code] ?? code;
+}
+
+function issueCell(issue) {
+  if (!issue.connection) {
+    return issue.region ?? extent(issue.start, issue.end);
+  }
+  const cell = node('span');
+  cell.append(node('div', extent(issue.start, issue.end) + '（所选缺口）'));
+  cell.append(node('div', '登记连接 ' + issue.connection + ' · 完整范围 '
+    + extent(issue.connectionStart, issue.connectionEnd) + ' · ' + edgeLabel(issue.edge)));
+  return cell;
+}
+
+export function paintInspection(target, result, locateConnection) {
   const { bounds, inspection, decision } = result;
   const heading = node('h3', extent(bounds.start, bounds.end));
-  const summary = node('p', '已确认 ' + inspection.verified + ' / ' + inspection.units + ' 个 UTF-16 单元');
+  const carriedUnits = (decision.connections ?? []).reduce((sum, item) => sum + item.units, 0);
+  const summaryText = '已确认 ' + inspection.verified + ' / ' + inspection.units + ' 个 UTF-16 单元'
+    + (carriedUnits ? '；其中 ' + carriedUnits + ' 个单元为配方登记的排版连接，不计源码摘录与责任长度' : '');
+  const summary = node('p', summaryText);
   const regionRows = decision.assignments.map(item => [
     item.region,
     item.owner,
@@ -103,10 +162,15 @@ export function paintInspection(target, result) {
     item.evidence.join(', ') || '待采集',
   ]);
   const children = [heading, summary, table(['责任区', '维护组', '覆盖长度', '现场'], regionRows)];
+  const connections = connectionTable(decision.connections, locateConnection);
+  if (connections) {
+    children.push(node('h4', '随窗交接的排版连接'));
+    children.push(connections);
+  }
   if (decision.issues.length) {
     children.push(table(['待处理', '范围'], decision.issues.map(issue => [
       reason(issue.reason),
-      issue.region ?? extent(issue.start, issue.end),
+      issueCell(issue),
     ])));
   }
   const details = node('details');
@@ -186,9 +250,10 @@ export function paintHistory(target, state, open) {
   target.replaceChildren(table(['采集批', '生成范围', '维护组', '票号'], rows));
 }
 
-export function paintPacket(target, packet) {
+export function paintPacket(target, packet, locateConnection) {
   const title = node('h3', '已领取 ' + packet.id.slice(0, 12));
-  const summary = node('p', packet.witnesses.length + ' 条现场证据 · ' + packet.excerpts.length + ' 个源码摘录');
+  const summary = node('p', packet.witnesses.length + ' 条现场证据 · ' + packet.excerpts.length + ' 个源码摘录'
+    + (packet.connections?.length ? ' · ' + packet.connections.length + ' 个排版连接' : ''));
   const items = packet.excerpts.map(item => {
     const group = node('details');
     group.append(node('summary', item.source + ' · ' + extent(item.start, item.end)));
@@ -206,5 +271,13 @@ export function paintPacket(target, packet) {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  target.replaceChildren(title, summary, save, ...items);
+  const children = [title, summary, save];
+  if (packet.connections?.length) {
+    const block = node('section');
+    block.append(node('h4', '排版连接复核（连接在生成稿中的范围，无真实原稿，不计责任长度）'));
+    block.append(connectionTable(packet.connections, locateConnection));
+    children.push(block);
+  }
+  children.push(...items);
+  target.replaceChildren(...children);
 }
